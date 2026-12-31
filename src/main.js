@@ -325,7 +325,10 @@ async function entrarEnSala(raw) {
     pintarSala();
   } catch (e) {
     salirDeLinea();
-    const texto = e && e.type === 'bad-name' ? e.message : (AVISOS['service-down'] + ' ' + (e && e.type === 'browser-incompatible' ? 'Tu navegador no admite conexiones directas.' : ''));
+    console.warn('No se pudo entrar en la sala', e);
+    const motivo = { carga: 'No se pudo descargar la librería de conexión (¿bloqueador de anuncios, red de empresa o sin internet?).', servidor: 'No se pudo contactar con el servicio público de conexión (puede estar bloqueado en tu red o tardar demasiado).', sala: 'No se pudo conectar con la sala (tu red o cortafuegos pueden impedir conexiones directas).' };
+    const detalle = e && e.etapa ? ' ' + (motivo[e.etapa] || '') + ' [' + e.etapa + ': ' + (e.original || e.type) + ']' : '';
+    const texto = e && e.type === 'bad-name' ? e.message : (AVISOS['service-down'] + ' ' + (e && e.type === 'browser-incompatible' ? 'Tu navegador no admite conexiones directas.' : '') + detalle);
     show(noticeScreen({ title: 'No se pudo entrar en la sala', text: texto.trim(), onBack: goMenu, label: 'Volver al menú' }));
   }
 }
