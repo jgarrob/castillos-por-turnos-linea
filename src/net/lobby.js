@@ -56,6 +56,28 @@ export async function joinLobby({ name, crear, ahora = () => Date.now(), timers 
 
   const enviar = (conn, m) => { try { if (conn && conn.open) conn.send(JSON.parse(encode(m))); } catch { /* conexión caída */ } };
 
+  // Tras aceptarse un reto, la conexión pasa a la partida. Hasta que la sesión se registre
+  // (quien elige rey más tarde) se guardan los mensajes que llegan, para no perderlos.
+  const enDuelo = new WeakMap(); // conn -> { buf, f }
+  function puente(conn) {
+    const st = { buf: [], f: null };
+    enDuelo.set(conn, st);
+    return {
+      get peer() { return conn.peer; },
+      get open() { return conn.open; },
+      send: (m) => conn.send(m),
+      onMessage(f) { st.f = f; const q = st.buf.splice(0); for (const m of q) f(m); },
+      onClose: (f) => conn.onClose(f),
+      close: () => conn.close(),
+    };
+  }
+  function aPartida(conn, raw) {
+    const st = enDuelo.get(conn);
+    if (!st) return false;
+    if (st.f) st.f(raw); else st.buf.push(raw);
+    return true;
+  }
+
   function lista() {
     const todos = [{ id: yo.id, name: yo.name, status: yo.status, ruleVersion: yo.ruleVersion, lastSeen: ahora() }, ...presentes.values()];
     const base = todos.map((x) => ({ id: x.id, name: x.name, status: x.status, ruleVersion: x.ruleVersion, lastSeen: x.lastSeen }));
@@ -72,6 +94,7 @@ export async function joinLobby({ name, crear, ahora = () => Date.now(), timers 
   function aceptarDirecta(conn) {
     let handled = false;
     conn.onMessage((raw) => {
+      if (aPartida(conn, raw)) return;
       const v = validate(raw);
       if (!v.ok) { descartados++; return; }
       const m = v.msg;
@@ -108,7 +131,7 @@ export async function joinLobby({ name, crear, ahora = () => Date.now(), timers 
       yo.status = 'playing';
       enviar(r.conn, { t: 'accept', id: r.id });
       emit('challengeResult', { id: r.id, state: 'accepted' });
-      emit('duel', { id: r.id, conn: r.conn, opponent: { id: r.from }, role: 'accepter' });
+      emit('duel', { id: r.id, conn: puente(r.conn), opponent: { id: r.from }, role: 'accepter' });
     } else {
       r.state = 'declined';
       yo.status = 'free';
@@ -251,8 +274,9 @@ export async function joinLobby({ name, crear, ahora = () => Date.now(), timers 
       yo.status = 'challenged';
       difundirEstado();
       return new Promise((resolve) => {
-        const fin = (state, extra = {}) => { if (r.state !== 'pending') return; r.state = state; timers.clearTimeout(r.timer); if (state !== 'accepted') { yo.status = 'free'; difundirEstado(); } else { yo.status = 'playing'; difundirEstado(); } emit('challengeResult', { id, state, ...extra }); resolve({ id, state, conn, ...extra }); if (state === 'accepted') emit('duel', { id, conn, opponent: { id: peerId }, role: 'challenger' }); };
+        const fin = (state, extra = {}) => { if (r.state !== 'pending') return; r.state = state; timers.clearTimeout(r.timer); if (state !== 'accepted') { yo.status = 'free'; difundirEstado(); } else { yo.status = 'playing'; difundirEstado(); } emit('challengeResult', { id, state, ...extra }); resolve({ id, state, conn, ...extra }); if (state === 'accepted') emit('duel', { id, conn: puente(conn), opponent: { id: peerId }, role: 'challenger' }); };
         conn.onMessage((raw) => {
+          if (aPartida(conn, raw)) return;
           const v = validate(raw);
           if (!v.ok) { descartados++; return; }
           if (v.msg.t === 'accept' && v.msg.id === id) fin('accepted');
