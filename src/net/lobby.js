@@ -12,6 +12,7 @@ import { getParams } from '../rules/params.js';
 // Identificador de la sala en el servicio público. Es fijo para que todas las personas que abran ESTA versión del juego
 // coincidan, y lleva un sufijo aleatorio para que sea difícil que otra aplicación del mismo servicio lo tenga ocupado.
 // Una versión de reglas distinta no comparte sala porque se rechaza en el saludo (RULE_VERSION).
+const ESPERA_SALA = (globalThis.__JCT_ESPERA_SALA ?? 1500);
 export const LOBBY_ID = 'jct-castillos-sala-ab64c59d6766';
 export const MAX_PLAYERS = 40;
 
@@ -184,19 +185,29 @@ export async function joinLobby({ name, crear, ahora = () => Date.now(), timers 
     miTransporte = crear(null);
     yo.id = await miTransporte.open();
     miTransporte.onConnection(aceptarDirecta);
-    // ¿ya hay un ancla? si la sala está libre, la reservo yo
-    try {
-      anclaTransporte = crear(LOBBY_ID);
-      await anclaTransporte.open();
-      esAncla = true;
-      anclaTransporte.onConnection(registrarCliente);
-      difundir();
-      latidoTimer = timers.setInterval(barrer, LATIDO);
-    } catch (e) {
-      anclaTransporte = null;
-      if (e && e.type !== 'unavailable-id') throw e;
-      await conectarAncla();
+    // ¿ya hay un ancla? si la sala está libre, la reservo yo. Si el servicio dice que está ocupada pero
+    // no responde (el ancla acaba de irse y su id sigue reservado unos segundos), se reintenta.
+    let ultimo = null;
+    for (let i = 0; i < 5; i++) {
+      try {
+        anclaTransporte = crear(LOBBY_ID);
+        await anclaTransporte.open();
+        esAncla = true;
+        anclaTransporte.onConnection(registrarCliente);
+        difundir();
+        latidoTimer = timers.setInterval(barrer, LATIDO);
+        return;
+      } catch (e) {
+        anclaTransporte = null;
+        if (!e || e.type !== 'unavailable-id') throw e;
+      }
+      try { await conectarAncla(); return; } catch (e) {
+        ultimo = e;
+        if (!e || e.type !== 'peer-unavailable') throw e;
+      }
+      await new Promise((r) => setTimeout(r, ESPERA_SALA));
     }
+    throw ultimo;
   }
   async function conectarAncla() {
     hacia = await miTransporte.connect(LOBBY_ID);
